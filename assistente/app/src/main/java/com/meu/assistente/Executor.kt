@@ -2,6 +2,10 @@ package com.meu.assistente
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
+import android.app.SearchManager
+import android.provider.AlarmClock
+import android.provider.MediaStore
+import android.view.KeyEvent
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -30,11 +34,12 @@ class Executor(
     private val dizer: (String) -> Unit,
     private val confirmar: (String, () -> Unit) -> Unit,
     private val esconderBolha: (Boolean) -> Unit,
+    private val perguntarIA: (String) -> Unit,
 ) {
     private val principal = Handler(Looper.getMainLooper())
 
     fun executar(frase: String) {
-        val cmd = interpretar(frase) ?: return dizer("Não entendi: $frase")
+        val cmd = interpretar(frase) ?: return perguntarIA(frase)
         runCatching { fazer(cmd) }.onFailure { dizer("Não consegui fazer isso.") }
     }
 
@@ -80,6 +85,28 @@ class Executor(
 
     private fun fazer(cmd: Comando) {
         when (cmd.acao) {
+            Acao.TIMER -> {
+                val fator = when { cmd.texto.startsWith("hora") -> 3600; cmd.texto.startsWith("minuto") -> 60; else -> 1 }
+                abrirTela(Intent(AlarmClock.ACTION_SET_TIMER)
+                    .putExtra(AlarmClock.EXTRA_LENGTH, cmd.alvo.toInt() * fator)
+                    .putExtra(AlarmClock.EXTRA_SKIP_UI, true))
+                dizer("Temporizador de ${cmd.alvo} ${cmd.texto}.")
+            }
+            Acao.ALARME -> {
+                abrirTela(Intent(AlarmClock.ACTION_SET_ALARM)
+                    .putExtra(AlarmClock.EXTRA_HOUR, cmd.alvo.toInt())
+                    .putExtra(AlarmClock.EXTRA_MINUTES, cmd.texto.toInt())
+                    .putExtra(AlarmClock.EXTRA_SKIP_UI, true))
+                dizer("Pedi o alarme para ${cmd.alvo} e ${cmd.texto}.")
+            }
+            Acao.MUSICA -> abrirTela(Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).putExtra(SearchManager.QUERY, cmd.alvo))
+            Acao.PAUSAR, Acao.PROXIMA -> {
+                val tecla = if (cmd.acao == Acao.PAUSAR) KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE else KeyEvent.KEYCODE_MEDIA_NEXT
+                val audio = c.getSystemService(AudioManager::class.java)
+                audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, tecla))
+                audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, tecla))
+            }
+            Acao.DATA -> dizer("Hoje é " + SimpleDateFormat("EEEE, d 'de' MMMM 'de' yyyy", Locale("pt", "BR")).format(Date()))
             Acao.ABRIR -> comApp(cmd.alvo) {
                 dizer("Abrindo ${nome(it)}.")
                 abrirTela(c.packageManager.getLaunchIntentForPackage(it.activityInfo.packageName)!!)

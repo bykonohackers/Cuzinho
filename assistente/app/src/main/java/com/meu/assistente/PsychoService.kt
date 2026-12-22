@@ -4,6 +4,8 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
@@ -35,6 +37,7 @@ class PsychoService : Service() {
         var ativo: PsychoService? = null
         var aoRegistrar: ((String) -> Unit)? = null
         val historico = StringBuilder()
+        var aoMudarEstado: ((String) -> Unit)? = null
     }
 
     private val principal = Handler(Looper.getMainLooper())
@@ -45,6 +48,9 @@ class PsychoService : Service() {
     private lateinit var executor: Executor
     private var pendente: (() -> Unit)? = null
     private var ouvindoPedido = false
+    private var pensando = false
+    lateinit var cerebro: Cerebro
+        private set
 
     private var janela: LinearLayout? = null
     private lateinit var bolha: TextView
@@ -65,9 +71,10 @@ class PsychoService : Service() {
             .build()
         startForeground(1, aviso, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         ativo = this
-        executor = Executor(this, ::dizer, ::confirmar) { esconder ->
+        cerebro = Cerebro(this)
+        executor = Executor(this, ::dizer, ::confirmar, { esconder ->
             janela?.visibility = if (esconder) View.INVISIBLE else View.VISIBLE
-        }
+        }, ::conversar)
         voz = TextToSpeech(this) { if (it == TextToSpeech.SUCCESS) voz.language = Locale("pt", "BR") }
         voz.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) {}
@@ -88,6 +95,7 @@ class PsychoService : Service() {
         pararChamada()
         ditado?.destroy()
         voz.shutdown()
+        cerebro.fechar()
         janela?.let { getSystemService(WindowManager::class.java).removeView(it) }
         super.onDestroy()
     }
@@ -98,11 +106,37 @@ class PsychoService : Service() {
         if (janela != null) fala.text = t
     }
 
-    private fun dizer(t: String) {
-        registrar("Psycho: $t")
+    private fun dizer(t: String) = dizer(t, true)
+
+    private fun dizer(t: String, anotar: Boolean) {
+        if (anotar) registrar("Psycho: $t")
         abrirPainel(true)
         pararChamada()
         voz.speak(t, TextToSpeech.QUEUE_ADD, null, "fala")
+    }
+
+    private fun conversar(frase: String) {
+        if (!cerebro.baixado()) return dizer("Para conversar, baixe o modelo de inteligência no aplicativo.")
+        if (pensando) return dizer("Ainda estou pensando na resposta anterior.")
+        pensando = true
+        aoMudarEstado?.invoke("Pensando...")
+        abrirPainel(true)
+        if (janela != null) fala.text = "Pensando..."
+        cerebro.perguntar(frase) { resposta ->
+            principal.post {
+                if (ativo != this) return@post
+                pensando = false
+                aoMudarEstado?.invoke("Toque para falar")
+                val codigo = Regex("```[^\\n]*\\n(.*?)(```|$)", RegexOption.DOT_MATCHES_ALL)
+                    .findAll(resposta).joinToString("\n\n") { it.groupValues[1].trim() }
+                if (codigo.isEmpty()) dizer(resposta)
+                else {
+                    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("codigo", codigo))
+                    registrar("Psycho: $resposta")
+                    dizer("Escrevi o código e copiei para você. Revise antes de usar.", false)
+                }
+            }
+        }
     }
 
     private fun depoisDeFalar() {
@@ -171,18 +205,21 @@ class PsychoService : Service() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) return registrar("O celular não tem reconhecimento de voz ativo.")
         pararChamada()
         ouvindoPedido = true
+        aoMudarEstado?.invoke("Ouvindo...")
         fala.takeIf { janela != null }?.text = "Ouvindo..."
         ditado?.destroy()
         ditado = SpeechRecognizer.createSpeechRecognizer(this).apply {
             setRecognitionListener(object : RecognitionListener {
                 override fun onResults(r: Bundle?) {
                     ouvindoPedido = false
+                    aoMudarEstado?.invoke("Toque para falar")
                     val frase = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                     if (frase != null) pedido(frase)
                     if (!voz.isSpeaking && pendente == null) aguardarChamada()
                 }
                 override fun onError(error: Int) {
                     ouvindoPedido = false
+                    aoMudarEstado?.invoke("Toque para falar")
                     if (pendente != null) responder(false)
                     else { registrar("Não ouvi (código $error). Tente de novo."); aguardarChamada() }
                 }

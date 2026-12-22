@@ -4,7 +4,8 @@ import java.text.Normalizer
 
 enum class Acao {
     ABRIR, APAGAR, LIMPAR, MENSAGEM, LIGAR, PESQUISAR, LER_TELA, CAPTURAR, ANALISAR_SITE,
-    HORA, BATERIA, LANTERNA_ON, LANTERNA_OFF, VOLTAR, INICIO, VOLUME_MAIS, VOLUME_MENOS
+    HORA, BATERIA, LANTERNA_ON, LANTERNA_OFF, VOLTAR, INICIO, VOLUME_MAIS, VOLUME_MENOS,
+    TIMER, ALARME, MUSICA, PAUSAR, PROXIMA, DATA
 }
 data class Comando(val acao: Acao, val alvo: String = "", val texto: String = "")
 
@@ -15,6 +16,9 @@ fun normalizar(texto: String): String =
         .trim()
 
 private val fixos = listOf(
+    Acao.PAUSAR to "(pausa|pause|pausar|para|pare|parar|continua|continue|continuar) (a )?musica",
+    Acao.PROXIMA to "(proxima|pula|pule|pular)( a| essa)?( musica| faixa)?",
+    Acao.DATA to "que dia e hoje|qual (e )?a data( de hoje)?",
     Acao.LER_TELA to "(le|leia|ler) (a )?tela|(o )?que (tem|esta) na (minha )?tela|fal[ae] o que (tem|esta) na tela",
     Acao.CAPTURAR to "(captur[ae]r?|print[ae]?r?) (a )?tela|(tira|tire|tirar) (um )?(print|captura)( da tela)?",
     Acao.ANALISAR_SITE to "(analis[ae]r?) (o )?(codigo (do|desse|deste) )?(site|pagina)",
@@ -53,6 +57,14 @@ fun interpretar(frase: String): Comando? {
     Regex(MENSAGEM).find(texto)?.let {
         return Comando(Acao.MENSAGEM, trecho(it.groups[1]!!), trecho(it.groups[2]!!))
     }
+    Regex("^(?:(?:coloca|coloque|cria|crie|inicia|inicie) )?(?:um )?(?:timer|temporizador) (?:de|para) (\\d+) (segundos?|minutos?|horas?)$")
+        .find(texto)?.let { return Comando(Acao.TIMER, it.groupValues[1], it.groupValues[2]) }
+    Regex("^(?:(?:coloca|coloque|cria|crie|define|defina) )?(?:um )?(?:alarme|despertador|me acorda|me acorde) (?:para |pra )?(?:as |a )?(\\d{1,2})(?:(?::|h| e )(\\d{1,2}|meia))?(?: horas?| h)?$")
+        .find(texto)?.let {
+            val minutos = it.groupValues[2].replace("meia", "30").ifEmpty { "0" }
+            return Comando(Acao.ALARME, it.groupValues[1], minutos)
+        }
+    Regex("^(?:toca|toque|tocar) (.+)$").find(texto)?.let { return Comando(Acao.MUSICA, trecho(it.groups[1]!!)) }
     for ((acao, verbo) in comAlvo) {
         val artigo = if (acao == Acao.PESQUISAR) "" else "(?:(?:o|a) )?(?:(?:app|aplicativo|jogo) )?"
         val achado = Regex("^$verbo$artigo(.+)$").find(texto) ?: continue

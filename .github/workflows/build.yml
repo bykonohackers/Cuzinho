@@ -2,6 +2,8 @@ name: Gerar APK
 on:
   push:
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -21,7 +23,18 @@ jobs:
           mkdir -p assistente/app/src/main/assets
           mv modelo/vosk-model-small-pt-0.3 assistente/app/src/main/assets/model-pt
           echo pt-0.3 > assistente/app/src/main/assets/model-pt/uuid
+      - name: Manter a mesma assinatura entre versoes
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: psycho-keystore
       - run: gradle -p assistente assembleDebug
+      - name: Publicar o APK para download direto
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp assistente/app/build/outputs/apk/debug/app-debug.apk psycho.apk
+          gh release create "psycho-3.0-$GITHUB_RUN_NUMBER" psycho.apk --target "$GITHUB_SHA" --prerelease --title "Psycho 3.0 (build $GITHUB_RUN_NUMBER)" --notes "Versao de teste"
       - uses: actions/upload-artifact@v4
         with:
           name: assistente-apk
