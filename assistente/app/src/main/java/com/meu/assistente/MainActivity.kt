@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
     private fun pedirPermissoes() = requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO,
         Manifest.permission.READ_CONTACTS, Manifest.permission.POST_NOTIFICATIONS), 1)
 
-    override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) {
+    override fun onRequestPermissionsResult(code: Int, p: Array<String>, r: IntArray) {
         super.onRequestPermissionsResult(code, p, r)
         if (temMicrofone()) ligar()
     }
