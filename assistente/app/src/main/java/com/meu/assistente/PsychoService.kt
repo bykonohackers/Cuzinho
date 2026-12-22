@@ -4,8 +4,6 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
@@ -30,15 +28,11 @@ import org.vosk.Recognizer
 import org.vosk.android.SpeechService
 import org.vosk.android.StorageService
 import java.util.Locale
+import kotlin.concurrent.thread
 
 /** Fica escutando "olá psycho", mostra a bolha no topo e responde em voz. */
 class PsychoService : Service() {
-    companion object {
-        var ativo: PsychoService? = null
-        var aoRegistrar: ((String) -> Unit)? = null
-        val historico = StringBuilder()
-        var aoMudarEstado: ((String) -> Unit)? = null
-    }
+    companion object { var ativo: PsychoService? = null }
 
     private val principal = Handler(Looper.getMainLooper())
     private var modelo: Model? = null
@@ -49,6 +43,7 @@ class PsychoService : Service() {
     private var pendente: (() -> Unit)? = null
     private var ouvindoPedido = false
     private var pensando = false
+    private var ouvirDepois = false
     lateinit var cerebro: Cerebro
         private set
 
@@ -84,7 +79,7 @@ class PsychoService : Service() {
         criarBolha()
         StorageService.unpack(this, "model-pt", "model", { m ->
             modelo = m
-            registrar("Pronto. Diga \"olá psycho\".")
+            registrar(if (Config(this).continua) "Pronto. Diga \"olá psycho\"." else "Pronto. Toque no microfone.")
             aguardarChamada()
         }, { registrar("Falha ao carregar o modelo de voz: ${it.message}") })
     }
@@ -101,8 +96,7 @@ class PsychoService : Service() {
     }
 
     private fun registrar(t: String) {
-        historico.append("\n").append(t).append("\n")
-        aoRegistrar?.invoke(t)
+        Chat.mensagens.add(Msg(t.startsWith("Você: "), t.removePrefix("Você: ").removePrefix("Psycho: ")))
         if (janela != null) fala.text = t
     }
 
@@ -112,36 +106,53 @@ class PsychoService : Service() {
         if (anotar) registrar("Psycho: $t")
         abrirPainel(true)
         pararChamada()
-        voz.speak(t, TextToSpeech.QUEUE_ADD, null, "fala")
+        if (Config(this).voz) voz.speak(t, TextToSpeech.QUEUE_ADD, null, "fala")
+        else principal.post { depoisDeFalar() }
     }
 
     private fun conversar(frase: String) {
-        if (!cerebro.baixado()) return dizer("Para conversar, baixe o modelo de inteligência no aplicativo.")
-        if (pensando) return dizer("Ainda estou pensando na resposta anterior.")
+        val cfg = Config(this)
+        Gerador.gerar(frase, cfg.placa, cfg.python)?.let { r ->
+            Chat.mensagens.add(Msg(false, r.texto, r.codigo))
+            return if (r.codigo != null) dizer("Código gerado.", false) else dizer(r.texto, false)
+        }
+        val url = cfg.urlLocal
+        if (url.isEmpty() && !cerebro.baixado())
+            return dizer("Não reconheci. Exemplo: piscar led no pino 2. Para conversa livre, baixe o modelo local nas configurações.")
+        if (pensando) return dizer("Ainda estou gerando a resposta anterior.")
         pensando = true
-        aoMudarEstado?.invoke("Pensando...")
+        Chat.estado = "A Gerar Código"
         abrirPainel(true)
-        if (janela != null) fala.text = "Pensando..."
-        cerebro.perguntar(frase) { resposta ->
+        if (janela != null) fala.text = "Gerando..."
+        fun entregar(resposta: String) {
             principal.post {
                 if (ativo != this) return@post
                 pensando = false
-                aoMudarEstado?.invoke("Toque para falar")
+                Chat.estado = "Standby"
                 val codigo = Regex("```[^\\n]*\\n(.*?)(```|$)", RegexOption.DOT_MATCHES_ALL)
                     .findAll(resposta).joinToString("\n\n") { it.groupValues[1].trim() }
                 if (codigo.isEmpty()) dizer(resposta)
                 else {
-                    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("codigo", codigo))
-                    registrar("Psycho: $resposta")
-                    dizer("Escrevi o código e copiei para você. Revise antes de usar.", false)
+                    val explicacao = resposta.replace(Regex("```.*?(```|$)", RegexOption.DOT_MATCHES_ALL), "").trim()
+                    Chat.mensagens.add(Msg(false, explicacao.ifEmpty { "Código do modelo de IA. Revise antes de usar." }, codigo))
+                    dizer("Código gerado. Revise antes de usar.", false)
                 }
+            }
+        }
+        if (url.isEmpty()) cerebro.perguntar(frase, ::entregar)
+        else thread {
+            val remota = if (RedeLocal.enderecoDaRede(url)) RedeLocal.perguntar(url, cfg.modeloLocal, frase) else null
+            if (remota != null) entregar(remota)
+            else principal.post {
+                if (cerebro.baixado()) cerebro.perguntar(frase, ::entregar)
+                else entregar("Não consegui falar com o servidor local.")
             }
         }
     }
 
     private fun depoisDeFalar() {
         if (voz.isSpeaking) return
-        if (pendente != null) ouvirPedido() else aguardarChamada()
+        if (pendente != null || ouvirDepois) { ouvirDepois = false; ouvirPedido() } else aguardarChamada()
     }
 
     private fun confirmar(pergunta: String, acao: () -> Unit) {
@@ -170,12 +181,13 @@ class PsychoService : Service() {
 
     private fun aguardarChamada() {
         val m = modelo ?: return
+        if (!Config(this).continua) return
         if (escuta != null || ouvindoPedido || voz.isSpeaking) return
         runCatching {
             escuta = SpeechService(Recognizer(m, 16000f), 16000f).also {
                 it.startListening(object : org.vosk.android.RecognitionListener {
                     private fun ver(json: String?, campo: String) {
-                        if (chamou(JSONObject(json ?: return).optString(campo)) && !ouvindoPedido) atender()
+                        if (chamou(JSONObject(json ?: return).optString(campo)) && !ouvindoPedido && !ouvirDepois) chamado()
                     }
                     override fun onPartialResult(h: String?) = ver(h, "partial")
                     override fun onResult(h: String?) = ver(h, "text")
@@ -193,6 +205,15 @@ class PsychoService : Service() {
         escuta = null
     }
 
+    /** Ouviu "olá psycho": responde e só então espera o pedido. */
+    private fun chamado() {
+        Chat.estado = "A Ouvir..."
+        ouvirDepois = true
+        dizer("Estou ouvindo", false)
+    }
+
+    fun atualizarEscuta() { pararChamada(); aguardarChamada() }
+
     fun atender() {
         voz.stop()
         abrirPainel(true)
@@ -205,21 +226,21 @@ class PsychoService : Service() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) return registrar("O celular não tem reconhecimento de voz ativo.")
         pararChamada()
         ouvindoPedido = true
-        aoMudarEstado?.invoke("Ouvindo...")
+        Chat.estado = "A Ouvir..."
         fala.takeIf { janela != null }?.text = "Ouvindo..."
         ditado?.destroy()
         ditado = SpeechRecognizer.createSpeechRecognizer(this).apply {
             setRecognitionListener(object : RecognitionListener {
                 override fun onResults(r: Bundle?) {
                     ouvindoPedido = false
-                    aoMudarEstado?.invoke("Toque para falar")
+                    Chat.estado = "Standby"
                     val frase = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                     if (frase != null) pedido(frase)
                     if (!voz.isSpeaking && pendente == null) aguardarChamada()
                 }
                 override fun onError(error: Int) {
                     ouvindoPedido = false
-                    aoMudarEstado?.invoke("Toque para falar")
+                    Chat.estado = "Standby"
                     if (pendente != null) responder(false)
                     else { registrar("Não ouvi (código $error). Tente de novo."); aguardarChamada() }
                 }
@@ -248,9 +269,9 @@ class PsychoService : Service() {
         fun dp(v: Int) = Tema.dp(this, v)
         bolha = TextView(this).apply {
             text = "● Psycho"
-            setTextColor(Tema.texto)
+            setTextColor(Tema.escuro)
             textSize = 13f
-            background = Tema.degrade(context)
+            background = Tema.caixa(context, Tema.verde, 28)
             setPadding(dp(18), dp(6), dp(18), dp(6))
             setOnClickListener { abrirPainel(painel.visibility != View.VISIBLE) }
         }

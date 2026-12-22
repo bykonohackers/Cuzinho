@@ -1,6 +1,7 @@
 name: Gerar APK
 on:
   push:
+    branches: [main, assistente]
   workflow_dispatch:
 permissions:
   contents: write
@@ -28,14 +29,15 @@ jobs:
         with:
           path: ~/.android/debug.keystore
           key: psycho-keystore
-      - run: gradle -p assistente assembleDebug
+      - name: Testar e compilar
+        run: gradle -p assistente testDebugUnitTest assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: psycho-apk
+          path: assistente/app/build/outputs/apk/debug/app-debug.apk
       - name: Publicar o APK para download direto
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp assistente/app/build/outputs/apk/debug/app-debug.apk psycho.apk
-          gh release create "psycho-3.0-$GITHUB_RUN_NUMBER" psycho.apk --target "$GITHUB_SHA" --prerelease --title "Psycho 3.0 (build $GITHUB_RUN_NUMBER)" --notes "Versao de teste"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: assistente-apk
-          path: assistente/app/build/outputs/apk/debug/app-debug.apk
+          gh release create "psycho-4.0-$GITHUB_RUN_NUMBER" psycho.apk --target "$GITHUB_SHA" --prerelease --title "Psycho 4.0 (build $GITHUB_RUN_NUMBER)" --notes "Versao de teste"

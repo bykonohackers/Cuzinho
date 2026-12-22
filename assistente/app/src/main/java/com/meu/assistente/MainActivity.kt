@@ -1,97 +1,70 @@
 package com.meu.assistente
 
 import android.Manifest
-import android.app.Activity
-import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
-import android.view.Gravity
-import android.view.View
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
-class MainActivity : Activity() {
-    private lateinit var conversa: LinearLayout
-    private lateinit var rolagem: ScrollView
-    private lateinit var estado: TextView
-    private lateinit var orbe: Orbe
+private val Fundo = Color(0xFF0A0A0C)
+private val Cartao = Color(0xFF15151A)
+private val Verde = Color(0xFF00FF88)
+private val Ambar = Color(0xFFFFB300)
+private val Vermelho = Color(0xFFFF4D4D)
 
-    private fun dp(v: Int) = Tema.dp(this, v)
-
+class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Tema.fundo
-        window.navigationBarColor = Tema.fundo
-
-        val raiz = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            fitsSystemWindows = true
-            setBackgroundColor(Tema.fundo)
-            setPadding(dp(16), dp(16), dp(16), dp(12))
+        window.statusBarColor = 0xFF0A0A0C.toInt()
+        window.navigationBarColor = 0xFF0A0A0C.toInt()
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme(primary = Verde, onPrimary = Fundo, background = Fundo,
+                surface = Cartao, surfaceContainerHigh = Cartao, error = Vermelho)) {
+                Surface(Modifier.fillMaxSize(), color = Fundo) { Tela() }
+            }
         }
-        raiz.addView(TextView(this).apply {
-            text = "psycho"; textSize = 30f; setTextColor(Tema.texto); letterSpacing = 0.35f; gravity = Gravity.CENTER
-        }, -1, -2)
-
-        orbe = Orbe(this).apply { contentDescription = "Falar com o Psycho"; setOnClickListener { falar() } }
-        raiz.addView(orbe, dp(230), dp(230))
-        estado = TextView(this).apply { text = "Toque para falar"; setTextColor(Tema.magenta); textSize = 16f; gravity = Gravity.CENTER }
-        raiz.addView(estado, -1, -2)
-
-        conversa = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        rolagem = ScrollView(this).apply { addView(conversa) }
-        raiz.addView(rolagem, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(12) })
-        balao("Diga \"olá psycho\" ou toque na esfera.\nExperimente: \"abre o WhatsApp\", \"timer de 5 minutos\", " +
-            "\"toca rock\", \"escreva um código para piscar um LED no Arduino\".")
-        PsychoService.historico.lines().filter { it.isNotBlank() }.takeLast(20).forEach { balao(it) }
-
-        fun barra(vararg itens: Pair<String, () -> Unit>) = raiz.addView(LinearLayout(this).apply {
-            for ((rotulo, acao) in itens) addView(Tema.botao(context, rotulo, acao).apply {
-                textSize = 12f; background = Tema.caixa(context, Tema.cartao)
-            }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { setMargins(dp(3), dp(6), dp(3), 0) })
-        }, -1, -2)
-        barra("Modelo de IA" to ::escolherModelo, "Permissões" to ::permissoes, "Teclado" to ::escrever,
-            "Desligar" to { stopService(Intent(this, PsychoService::class.java)); estado.text = "Desligado" })
-        setContentView(raiz)
-
         if (PsychoService.ativo == null && temMicrofone()) ligar()
     }
 
-    private fun balao(texto: String) {
-        val meu = texto.startsWith("Você:")
-        conversa.addView(TextView(this).apply {
-            text = texto.removePrefix("Você: ").removePrefix("Psycho: ")
-            setTextColor(Tema.texto); textSize = 15f; setTextIsSelectable(true)
-            background = if (meu) Tema.degrade(context, 18) else Tema.caixa(context, Tema.cartao, 18)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8); gravity = if (meu) Gravity.END else Gravity.START })
-        rolagem.post { rolagem.fullScroll(View.FOCUS_DOWN) }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        PsychoService.aoRegistrar = { balao(it) }
-        PsychoService.aoMudarEstado = { estado.text = it; orbe.agitado = it != "Toque para falar" }
-    }
-
-    override fun onPause() {
-        PsychoService.aoRegistrar = null
-        PsychoService.aoMudarEstado = null
-        super.onPause()
-    }
-
     private fun temMicrofone() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-
     private fun ligar() = startForegroundService(Intent(this, PsychoService::class.java))
-
     private fun pedirPermissoes() = requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO,
         Manifest.permission.READ_CONTACTS, Manifest.permission.POST_NOTIFICATIONS), 1)
+
+    override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) {
+        super.onRequestPermissionsResult(code, p, r)
+        if (temMicrofone()) ligar()
+    }
 
     private fun comServico(acao: (PsychoService) -> Unit) {
         if (!temMicrofone()) return pedirPermissoes()
@@ -100,42 +73,157 @@ class MainActivity : Activity() {
         window.decorView.postDelayed({ PsychoService.ativo?.let(acao) }, 800)
     }
 
-    private fun falar() = comServico { it.atender() }
-
-    override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) {
-        if (temMicrofone()) ligar()
+    /** Código de placa funciona mesmo sem microfone; o resto passa pelo serviço. */
+    private fun enviar(frase: String) {
+        val cfg = Config(this)
+        val local = if (interpretar(frase) == null) Gerador.gerar(frase, cfg.placa, cfg.python) else null
+        if (local != null) {
+            Chat.mensagens.add(Msg(true, frase))
+            Chat.mensagens.add(Msg(false, local.texto, local.codigo))
+        } else comServico { it.pedido(frase) }
     }
 
-    private fun escolherModelo() = comServico { s ->
-        val modelos = Modelo.values()
-        AlertDialog.Builder(this).setTitle("Modelo de IA")
-            .setItems(modelos.map { it.titulo + if (s.cerebro.baixado(it)) " ✓" else "" }.toTypedArray()) { _, i ->
-                balao(s.cerebro.escolher(modelos[i]))
-            }.show()
-    }
+    @Composable
+    private fun Tela() {
+        val cfg = remember { Config(this) }
+        var placa by remember { mutableStateOf(cfg.placa) }
+        var menu by remember { mutableStateOf(false) }
+        var ajustes by remember { mutableStateOf(false) }
+        var texto by remember { mutableStateOf("") }
+        val lista = rememberLazyListState()
+        LaunchedEffect(Chat.mensagens.size) {
+            if (Chat.mensagens.isNotEmpty()) lista.animateScrollToItem(Chat.mensagens.size - 1)
+        }
 
-    private fun permissoes() {
-        val itens = arrayOf("Microfone e contatos", "Bolha sobre outros apps", "Acessibilidade (ler e capturar tela)", "Detalhes do app")
-        val pacote = Uri.parse("package:$packageName")
-        AlertDialog.Builder(this).setTitle("Permissões").setItems(itens) { _, i ->
-            when (i) {
-                0 -> pedirPermissoes()
-                1 -> {
-                    stopService(Intent(this, PsychoService::class.java))
-                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pacote))
+        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("PSYCHO", color = Verde, fontSize = 24.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                    Text(Chat.estado, color = if (Chat.estado == "Standby") Color.Gray else Ambar, fontSize = 13.sp)
                 }
-                2 -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                else -> startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pacote))
+                Box {
+                    OutlinedButton(onClick = { menu = true }) { Text(placa.nome) }
+                    DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                        Placa.values().forEach { p ->
+                            DropdownMenuItem(text = { Text(p.nome) }, onClick = { placa = p; cfg.placa = p; menu = false })
+                        }
+                    }
+                }
+                TextButton(onClick = { ajustes = true }) { Text("⚙", fontSize = 22.sp) }
             }
-        }.show()
+            Indicador(Chat.estado != "Standby")
+
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = lista, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (Chat.mensagens.isEmpty()) item {
+                    Text("Diga \"olá psycho\" ou escreva:\n• piscar led no pino 2\n• ler sensor dht22 no pino 4\n" +
+                        "• acionar relé com botão\n• servidor web wifi no esp32\n• pwm motor no pino 5\n" +
+                        "• resistor para led de 5v\n• erro ao gravar\n• abre o WhatsApp", color = Color.Gray)
+                }
+                items(Chat.mensagens) { Balao(it) }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(texto, { texto = it }, Modifier.weight(1f), placeholder = { Text("Pedido") }, maxLines = 3)
+                Spacer(Modifier.width(6.dp))
+                FilledTonalButton(onClick = { comServico { it.atender() } }, contentPadding = PaddingValues(12.dp)) { Text("🎤") }
+                Spacer(Modifier.width(6.dp))
+                Button(onClick = { if (texto.isNotBlank()) { enviar(texto.trim()); texto = "" } },
+                    contentPadding = PaddingValues(14.dp)) { Text("➤") }
+            }
+        }
+        if (ajustes) Ajustes(cfg) { ajustes = false }
     }
 
-    private fun escrever() {
-        val campo = EditText(this).apply { hint = "Seu pedido" }
-        AlertDialog.Builder(this).setView(campo).setNegativeButton("Fechar", null)
-            .setPositiveButton("Enviar") { _, _ ->
-                val frase = campo.text.toString()
-                if (frase.isNotBlank()) comServico { it.pedido(frase) }
-            }.show()
+    @Composable
+    private fun Indicador(ativo: Boolean) {
+        val pulso by rememberInfiniteTransition(label = "pulso").animateFloat(
+            0.2f, 1f, infiniteRepeatable(tween(500), RepeatMode.Reverse), label = "altura")
+        Canvas(Modifier.fillMaxWidth().height(34.dp).padding(vertical = 4.dp)) {
+            val n = 31
+            val passo = size.width / n
+            for (i in 0 until n) {
+                val forma = 1f - kotlin.math.abs(i - n / 2) / (n / 2f + 1)
+                val h = if (ativo) size.height * forma * (if (i % 2 == 0) pulso else 1.2f - pulso) else 3f
+                drawRect(if (ativo) Verde else Color(0xFF2A2A30),
+                    topLeft = androidx.compose.ui.geometry.Offset(i * passo, (size.height - h) / 2),
+                    size = androidx.compose.ui.geometry.Size(passo * 0.5f, h))
+            }
+        }
+    }
+
+    @Composable
+    private fun Balao(m: Msg) {
+        val forma = RoundedCornerShape(12.dp)
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = if (m.meu) Alignment.End else Alignment.Start) {
+            Column(Modifier.background(if (m.meu) Color(0xFF0F3D27) else Cartao, forma).padding(12.dp)) {
+                val alerta = m.texto.startsWith("Conflito") || "Escolha outro pino" in m.texto
+                SelectionContainer { Text(m.texto, color = if (alerta) Ambar else Color(0xFFE8FFF3)) }
+                m.codigo?.let { codigo ->
+                    Spacer(Modifier.height(8.dp))
+                    Box(Modifier.fillMaxWidth().background(Fundo, forma).horizontalScroll(rememberScrollState()).padding(10.dp)) {
+                        SelectionContainer { Text(codigo, color = Verde, fontFamily = FontFamily.Monospace, fontSize = 12.sp) }
+                    }
+                    TextButton(onClick = {
+                        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("codigo", codigo))
+                    }) { Text("Copiar código") }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun Ajustes(cfg: Config, fechar: () -> Unit) {
+        var voz by remember { mutableStateOf(cfg.voz) }
+        var continua by remember { mutableStateOf(cfg.continua) }
+        var python by remember { mutableStateOf(cfg.python) }
+        var url by remember { mutableStateOf(cfg.urlLocal) }
+        var modelo by remember { mutableStateOf(cfg.modeloLocal) }
+        val urlValida = url.isBlank() || RedeLocal.enderecoDaRede(url.trim())
+        val pacote = Uri.parse("package:$packageName")
+
+        @Composable
+        fun chave(rotulo: String, valor: Boolean, mudar: (Boolean) -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(rotulo, Modifier.weight(1f))
+            Switch(valor, mudar)
+        }
+
+        AlertDialog(
+            onDismissRequest = fechar,
+            title = { Text("Configurações") },
+            confirmButton = {
+                Button(enabled = urlValida, onClick = {
+                    cfg.urlLocal = url; cfg.modeloLocal = modelo; fechar()
+                }) { Text("Salvar") }
+            },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    chave("Responder com voz", voz) { voz = it; cfg.voz = it }
+                    chave("Escuta contínua (olá psycho)", continua) { continua = it; cfg.continua = it; PsychoService.ativo?.atualizarEscuta() }
+                    chave(if (python) "Linguagem: MicroPython" else "Linguagem: C++", python) { python = it; cfg.python = it }
+                    OutlinedTextField(url, { url = it }, label = { Text("Ollama na rede (opcional)") },
+                        placeholder = { Text("http://192.168.0.10:11434") }, isError = !urlValida, singleLine = true)
+                    if (!urlValida) Text("Só endereços da sua rede local.", color = Vermelho)
+                    if (url.isNotBlank()) OutlinedTextField(modelo, { modelo = it }, label = { Text("Modelo no Ollama") }, singleLine = true)
+                    Text("Modelo de IA no celular (opcional)", color = Verde, modifier = Modifier.padding(top = 12.dp))
+                    Modelo.values().forEach { m ->
+                        TextButton(onClick = {
+                            comServico { s -> Chat.mensagens.add(Msg(false, s.cerebro.escolher(m))) }; fechar()
+                        }) { Text(m.titulo) }
+                    }
+                    Text("Permissões", color = Verde)
+                    TextButton(onClick = { pedirPermissoes() }) { Text("Microfone e contatos") }
+                    TextButton(onClick = {
+                        stopService(Intent(this@MainActivity, PsychoService::class.java))
+                        startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pacote))
+                        fechar()
+                    }) { Text("Bolha sobre outros apps") }
+                    TextButton(onClick = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) { Text("Acessibilidade") }
+                    TextButton(onClick = { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pacote)) }) { Text("Detalhes do app") }
+                    TextButton(onClick = { stopService(Intent(this@MainActivity, PsychoService::class.java)); Chat.estado = "Standby"; fechar() }) {
+                        Text("Desligar o Psycho", color = Vermelho)
+                    }
+                }
+            },
+        )
     }
 }
