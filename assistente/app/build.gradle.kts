@@ -4,7 +4,7 @@ plugins {
 }
 android {
     namespace = "com.meu.assistente"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         applicationId = "com.meu.psycho"
         minSdk = 30
