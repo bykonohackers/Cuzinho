@@ -40,4 +40,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp assistente/app/build/outputs/apk/debug/app-debug.apk psycho.apk
-          gh release create "psycho-4.0-$GITHUB_RUN_NUMBER" psycho.apk --target "$GITHUB_SHA" --prerelease --title "Psycho 4.0 (build $GITHUB_RUN_NUMBER)" --notes "Versao de teste"
+          gh release create "psychoduck-5.0-$GITHUB_RUN_NUMBER" psycho.apk --target "$GITHUB_SHA" --prerelease --title "PsychoDuck AI 5.0 (build $GITHUB_RUN_NUMBER)" --notes "Versao de teste"

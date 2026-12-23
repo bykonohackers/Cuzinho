@@ -5,7 +5,8 @@ import java.text.Normalizer
 enum class Acao {
     ABRIR, APAGAR, LIMPAR, MENSAGEM, LIGAR, PESQUISAR, LER_TELA, CAPTURAR, ANALISAR_SITE,
     HORA, BATERIA, LANTERNA_ON, LANTERNA_OFF, VOLTAR, INICIO, VOLUME_MAIS, VOLUME_MENOS,
-    TIMER, ALARME, MUSICA, PAUSAR, PROXIMA, DATA
+    TIMER, ALARME, MUSICA, PAUSAR, PROXIMA, DATA,
+    LIMPAR_CACHE, RAM, MOVER_FOTOS, APAGAR_TEMP, ANALISAR_ARQUIVOS, DUPLICADOS, COMPACTAR, BACKUP, ATALHO, STATUS
 }
 data class Comando(val acao: Acao, val alvo: String = "", val texto: String = "")
 
@@ -16,6 +17,13 @@ fun normalizar(texto: String): String =
         .trim()
 
 private val fixos = listOf(
+    Acao.LIMPAR_CACHE to "(limpa|limpe|limpar) (o )?(cache|lixo)( do sistema| do celular| de tudo)?|limpeza (rapida|de cache)",
+    Acao.RAM to "(limpa|limpe|limpar|libera|libere|liberar) (a )?(memoria|ram|memoria ram)",
+    Acao.MOVER_FOTOS to "(move|mova|mover) (as )?(fotos|imagens) (da pasta |de |do |dos )?downloads? (para|pra) (a pasta )?(imagens|fotos|pictures)",
+    Acao.ANALISAR_ARQUIVOS to "(analisa|analise|analisar) (os )?(meus )?(arquivos|armazenamento)",
+    Acao.DUPLICADOS to "(apaga|apague|apagar|procura|procure|procurar) (os )?(arquivos |fotos )?(duplicad[oa]s|repetid[oa]s)",
+    Acao.COMPACTAR to "(compacta|compacte|compactar) (a pasta |os )?downloads?",
+    Acao.STATUS to "(status|desempenho|como esta) (o |do )?(sistema|celular)",
     Acao.PAUSAR to "(pausa|pause|pausar|para|pare|parar|continua|continue|continuar) (a )?musica",
     Acao.PROXIMA to "(proxima|pula|pule|pular)( a| essa)?( musica| faixa)?",
     Acao.DATA to "que dia e hoje|qual (e )?a data( de hoje)?",
@@ -65,6 +73,15 @@ fun interpretar(frase: String): Comando? {
             return Comando(Acao.ALARME, it.groupValues[1], minutos)
         }
     Regex("^(?:toca|toque|tocar) (.+)$").find(texto)?.let { return Comando(Acao.MUSICA, trecho(it.groups[1]!!)) }
+    Regex("^(?:apaga|apague|apagar|limpa|limpe|limpar) (?:os )?(?:arquivos )?temporarios(?: (?:maiores|acima) (?:que|de) (\\d+) ?(mb|megas?|gb|gigas?))?$")
+        .find(texto)?.let {
+            val valor = it.groupValues[1].toLongOrNull() ?: 0L
+            return Comando(Acao.APAGAR_TEMP, (if (it.groupValues[2].startsWith("g")) valor * 1024 else valor).toString())
+        }
+    Regex("^(?:renomeia|renomeie|renomear|muda o nome|mude o nome|mudar o nome) (?:(?:o|do|da) )?(?:(?:app|aplicativo|atalho) )?(.+?) (?:para|pra) (.+)$")
+        .find(texto)?.let { return Comando(Acao.ATALHO, trecho(it.groups[1]!!), trecho(it.groups[2]!!)) }
+    Regex("^(?:(?:faz|faca|fazer) (?:o )?)?backup (?:do |da |de )?(?:(?:app|aplicativo) )?(.+)$")
+        .find(texto)?.let { return Comando(Acao.BACKUP, trecho(it.groups[1]!!)) }
     for ((acao, verbo) in comAlvo) {
         val artigo = if (acao == Acao.PESQUISAR) "" else "(?:(?:o|a) )?(?:(?:app|aplicativo|jogo) )?"
         val achado = Regex("^$verbo$artigo(.+)$").find(texto) ?: continue
@@ -83,4 +100,10 @@ fun <T> procurar(alvo: String, itens: List<T>, nome: (T) -> String): List<T> {
     if (busca.isEmpty()) return emptyList()
     val exatos = itens.filter { normalizar(nome(it)) == busca }
     return exatos.ifEmpty { itens.filter { normalizar(nome(it)).contains(busca) } }
+}
+
+/** "abre o WhatsApp e tira um print" vira dois comandos, só quando a segunda parte é uma captura. */
+fun separar(frase: String): List<String> {
+    val partes = frase.split(Regex(" e (?=(?:tira|tire|tirar|capture|captura|capturar)\\b)", RegexOption.IGNORE_CASE))
+    return if (partes.size == 2 && partes.all { interpretar(it) != null }) partes else listOf(frase)
 }

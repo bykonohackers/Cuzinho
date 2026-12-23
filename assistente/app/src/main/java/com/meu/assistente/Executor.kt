@@ -3,6 +3,10 @@ package com.meu.assistente
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.app.SearchManager
+import android.media.MediaScannerConnection
+import android.os.Environment
+import android.os.storage.StorageManager
+import java.io.File
 import android.provider.AlarmClock
 import android.provider.MediaStore
 import android.view.KeyEvent
@@ -33,14 +37,19 @@ class Executor(
     private val c: Context,
     private val dizer: (String) -> Unit,
     private val confirmar: (String, () -> Unit) -> Unit,
-    private val esconderBolha: (Boolean) -> Unit,
+    private val bolha: Bolha,
     private val perguntarIA: (String) -> Unit,
 ) {
     private val principal = Handler(Looper.getMainLooper())
 
     fun executar(frase: String) {
-        val cmd = interpretar(frase) ?: return perguntarIA(frase)
-        runCatching { fazer(cmd) }.onFailure { dizer("Não consegui fazer isso.") }
+        separar(frase).forEachIndexed { i, parte ->
+            principal.postDelayed({
+                val cmd = interpretar(parte)
+                if (cmd == null) perguntarIA(parte)
+                else runCatching { fazer(cmd) }.onFailure { dizer("Não consegui fazer isso.") }
+            }, i * 2500L)
+        }
     }
 
     private fun abrirTela(i: Intent) = c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -85,6 +94,52 @@ class Executor(
 
     private fun fazer(cmd: Comando) {
         when (cmd.acao) {
+            Acao.LIMPAR_CACHE -> if (temArquivos()) {
+                dizer("O Android vai pedir sua confirmação para limpar o cache dos apps.")
+                runCatching { abrirTela(Intent(StorageManager.ACTION_CLEAR_APP_CACHE)) }
+                    .onFailure { abrirTela(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) }
+            }
+            Acao.RAM -> dizer("O Android atual não deixa um app fechar os outros. A memória está com ${Sistema.estado(c).ramTexto}.")
+            Acao.STATUS -> Sistema.estado(c).let {
+                dizer("Memória: ${it.ramTexto}. Armazenamento: ${it.discoTexto}. Bateria ${it.bateria} por cento, ${it.temperatura} graus, saúde ${it.saude}.")
+            }
+            Acao.MOVER_FOTOS -> if (temArquivos()) confirmar("Mover as fotos de Download para Pictures?") {
+                emSegundoPlano {
+                    val feitos = Arquivos.moverImagens(pasta(Environment.DIRECTORY_DOWNLOADS), pasta(Environment.DIRECTORY_PICTURES))
+                    atualizarGaleria(feitos.flatMap { listOf(it.first, it.second) })
+                    "Movi ${feitos.size} fotos."
+                }
+            }
+            Acao.APAGAR_TEMP -> if (temArquivos()) comLista("Procurando temporários.") {
+                Arquivos.temporarios(raiz, cmd.alvo.toLong() * 1024 * 1024)
+            }
+            Acao.DUPLICADOS -> if (temArquivos()) comLista("Procurando duplicados.") { Arquivos.duplicados(Arquivos.listar(raiz).toList()) }
+            Acao.ANALISAR_ARQUIVOS -> if (temArquivos()) {
+                dizer("Analisando os arquivos.")
+                emSegundoPlano {
+                    val a = Arquivos.analisar(raiz)
+                    fun resumo(l: List<File>) = "${l.size} (${Arquivos.tamanho(l.sumOf { it.length() })})"
+                    "Duplicados: ${resumo(a.duplicados)}. Temporários: ${resumo(a.temporarios)}. " +
+                        "Mídia e arquivos acima de 100 MB: ${resumo(a.grandes)}. Downloads com mais de 90 dias: ${resumo(a.antigos)}. " +
+                        "Pastas vazias: ${a.pastasVazias.size}." +
+                        if (a.duplicados.isNotEmpty()) " Para apagar as cópias, diga: apagar duplicados." else ""
+                }
+            }
+            Acao.COMPACTAR -> if (temArquivos()) emSegundoPlano {
+                val n = Arquivos.compactar(pasta(Environment.DIRECTORY_DOWNLOADS), File(pasta(Environment.DIRECTORY_DOCUMENTS), "downloads.zip"))
+                if (n == 0) "Não há o que compactar." else "Compactei $n arquivos em Documentos. Os originais continuam lá."
+            }
+            Acao.BACKUP -> if (temArquivos()) comApp(cmd.alvo) { app ->
+                emSegundoPlano {
+                    val n = Sistema.backup(c, app)
+                    "Backup de ${nome(app)} salvo em Download, pasta PsychoDuck ($n arquivo)."
+                }
+            }
+            Acao.ATALHO -> comApp(cmd.alvo) {
+                val novo = cmd.texto.replaceFirstChar(Char::uppercase)
+                dizer(if (Sistema.atalho(c, it, novo)) "Confirme o atalho $novo na tela inicial. O app original mantém o nome."
+                    else "Sua tela inicial não aceita atalhos.")
+            }
             Acao.TIMER -> {
                 val fator = when { cmd.texto.startsWith("hora") -> 3600; cmd.texto.startsWith("minuto") -> 60; else -> 1 }
                 abrirTela(Intent(AlarmClock.ACTION_SET_TIMER)
@@ -132,11 +187,11 @@ class Executor(
             Acao.PESQUISAR -> abrirTela(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(cmd.alvo))))
             Acao.LER_TELA -> tela()?.let { dizer(it.textoDaTela().ifEmpty { "Não achei texto na tela." }) }
             Acao.CAPTURAR -> tela()?.let { t ->
-                esconderBolha(true)
+                bolha.esconder(true)
                 principal.postDelayed({
-                    t.capturar { ok ->
-                        esconderBolha(false)
-                        dizer(if (ok) "Captura salva na galeria." else "Não consegui capturar a tela.")
+                    t.capturar { uri ->
+                        bolha.esconder(false)
+                        if (uri == null) dizer("Não consegui capturar a tela.") else bolha.previa(uri)
                     }
                 }, 500)
             }
@@ -167,6 +222,44 @@ class Executor(
                 if (cmd.acao == Acao.VOLUME_MAIS) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
                 AudioManager.FLAG_SHOW_UI,
             )
+        }
+    }
+
+    private val raiz: File get() = Environment.getExternalStorageDirectory()
+    private fun pasta(tipo: String) = Environment.getExternalStoragePublicDirectory(tipo)
+
+    private fun temArquivos(): Boolean {
+        if (Environment.isExternalStorageManager()) return true
+        dizer("Libere o acesso a todos os arquivos para o PsychoDuck e peça de novo.")
+        abrirTela(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${c.packageName}")))
+        return false
+    }
+
+    private fun emSegundoPlano(tarefa: () -> String) = thread {
+        val texto = runCatching(tarefa).getOrDefault("Não consegui concluir a operação.")
+        principal.post { dizer(texto) }
+    }
+
+    private fun atualizarGaleria(arquivos: List<File>) =
+        MediaScannerConnection.scanFile(c, arquivos.map { it.path }.toTypedArray(), null, null)
+
+    /** Mostra o que achou e só apaga depois do "sim". */
+    private fun comLista(aviso: String, buscar: () -> List<File>) {
+        dizer(aviso)
+        thread {
+            val lista = runCatching(buscar).getOrDefault(emptyList())
+            principal.post {
+                if (lista.isEmpty()) return@post dizer("Não encontrei nenhum.")
+                val total = Arquivos.tamanho(lista.sumOf { it.length() })
+                val exemplos = lista.take(4).joinToString { it.name }
+                confirmar("Apagar para sempre ${lista.size} arquivos, $total? Exemplos: $exemplos.") {
+                    emSegundoPlano {
+                        val apagados = lista.count { it.delete() }
+                        atualizarGaleria(lista)
+                        "Apaguei $apagados arquivos."
+                    }
+                }
+            }
         }
     }
 

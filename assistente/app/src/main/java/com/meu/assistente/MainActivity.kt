@@ -10,7 +10,11 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.foundation.border
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -36,17 +40,27 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val Fundo = Color(0xFF0A0A0C)
-private val Cartao = Color(0xFF15151A)
-private val Verde = Color(0xFF00FF88)
+private val Fundo = Color(0xFF0D0D0F)
+private val Cartao = Color(0xFF121214)
+private val Verde = Color(0xFF39FF14)
+private val Roxo = Color(0xFFA855F7)
 private val Ambar = Color(0xFFFFB300)
 private val Vermelho = Color(0xFFFF4D4D)
 
 class MainActivity : ComponentActivity() {
+    private var aba by mutableStateOf("inicio")
+    private var abrirAjustes by mutableStateOf(false)
+
+    private fun lerAba(i: Intent) {
+        when (val pedida = i.getStringExtra("aba")) { "ajustes" -> abrirAjustes = true; "apps" -> aba = pedida }
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); lerAba(intent) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = 0xFF0A0A0C.toInt()
-        window.navigationBarColor = 0xFF0A0A0C.toInt()
+        window.statusBarColor = 0xFF0D0D0F.toInt()
+        window.navigationBarColor = 0xFF0D0D0F.toInt()
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Verde, onPrimary = Fundo, background = Fundo,
                 surface = Cartao, surfaceContainerHigh = Cartao, error = Vermelho)) {
@@ -54,6 +68,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (PsychoService.ativo == null && temMicrofone()) ligar()
+        lerAba(intent)
     }
 
     private fun temMicrofone() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -88,7 +103,6 @@ class MainActivity : ComponentActivity() {
         val cfg = remember { Config(this) }
         var placa by remember { mutableStateOf(cfg.placa) }
         var menu by remember { mutableStateOf(false) }
-        var ajustes by remember { mutableStateOf(false) }
         var texto by remember { mutableStateOf("") }
         val lista = rememberLazyListState()
         LaunchedEffect(Chat.mensagens.size) {
@@ -98,7 +112,7 @@ class MainActivity : ComponentActivity() {
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("PSYCHO", color = Verde, fontSize = 24.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                    Text("PSYCHODUCK AI", color = Verde, fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                     Text(Chat.estado, color = if (Chat.estado == "Standby") Color.Gray else Ambar, fontSize = 13.sp)
                 }
                 Box {
@@ -109,17 +123,27 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                TextButton(onClick = { ajustes = true }) { Text("⚙", fontSize = 22.sp) }
+                TextButton(onClick = { abrirAjustes = true }) { Text("⚙", fontSize = 22.sp) }
             }
+            Abas(aba) { aba = it }
+            if (aba == "painel") Painel(Modifier.weight(1f), { frase -> aba = "inicio"; comServico { it.pedido(frase) } })
+            else if (aba == "apps") Apps(Modifier.weight(1f))
+            else {
             Indicador(Chat.estado != "Standby")
 
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = lista, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (Chat.mensagens.isEmpty()) item {
-                    Text("Diga \"olá psycho\" ou escreva:\n• piscar led no pino 2\n• ler sensor dht22 no pino 4\n" +
+                    Text("Diga \"olá psycho\" ou escreva:\n• piscar led no pino 2\n• limpe o cache do sistema\n• abra o WhatsApp e tire um print\n• apague arquivos temporários maiores que 100 MB\n• ler sensor dht22 no pino 4\n" +
                         "• acionar relé com botão\n• servidor web wifi no esp32\n• pwm motor no pino 5\n" +
                         "• resistor para led de 5v\n• erro ao gravar\n• abre o WhatsApp", color = Color.Gray)
                 }
                 items(Chat.mensagens) { Balao(it) }
+            }
+            Chat.pendente?.let {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { PsychoService.ativo?.responder(true) }, Modifier.weight(1f)) { Text("Sim") }
+                    OutlinedButton(onClick = { PsychoService.ativo?.responder(false) }, Modifier.weight(1f)) { Text("Não") }
+                }
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -130,23 +154,26 @@ class MainActivity : ComponentActivity() {
                 Button(onClick = { if (texto.isNotBlank()) { enviar(texto.trim()); texto = "" } },
                     contentPadding = PaddingValues(14.dp)) { Text("➤") }
             }
+            }
         }
-        if (ajustes) Ajustes(cfg) { ajustes = false }
+        if (abrirAjustes) Ajustes(cfg) { abrirAjustes = false }
     }
 
+    /** Onda sonora em roxo e verde; a altura segue o volume do microfone. */
     @Composable
     private fun Indicador(ativo: Boolean) {
-        val pulso by rememberInfiniteTransition(label = "pulso").animateFloat(
-            0.2f, 1f, infiniteRepeatable(tween(500), RepeatMode.Reverse), label = "altura")
-        Canvas(Modifier.fillMaxWidth().height(34.dp).padding(vertical = 4.dp)) {
-            val n = 31
+        val fase by rememberInfiniteTransition(label = "onda").animateFloat(
+            0f, 6.283f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "fase")
+        val pincel = Brush.horizontalGradient(listOf(Roxo, Verde, Roxo))
+        Canvas(Modifier.fillMaxWidth().height(40.dp).padding(vertical = 4.dp)) {
+            val n = 36
             val passo = size.width / n
+            val forca = 0.35f + Chat.volume * 0.65f
             for (i in 0 until n) {
                 val forma = 1f - kotlin.math.abs(i - n / 2) / (n / 2f + 1)
-                val h = if (ativo) size.height * forma * (if (i % 2 == 0) pulso else 1.2f - pulso) else 3f
-                drawRect(if (ativo) Verde else Color(0xFF2A2A30),
-                    topLeft = androidx.compose.ui.geometry.Offset(i * passo, (size.height - h) / 2),
-                    size = androidx.compose.ui.geometry.Size(passo * 0.5f, h))
+                val h = if (ativo) 4f + size.height * forma * forca * (0.6f + 0.4f * kotlin.math.sin(fase + i * 0.7f)) else 3f
+                drawRect(pincel, topLeft = Offset(i * passo, (size.height - h) / 2), size = Size(passo * 0.5f, h),
+                    alpha = if (ativo) 1f else 0.3f)
             }
         }
     }
@@ -155,7 +182,7 @@ class MainActivity : ComponentActivity() {
     private fun Balao(m: Msg) {
         val forma = RoundedCornerShape(12.dp)
         Column(Modifier.fillMaxWidth(), horizontalAlignment = if (m.meu) Alignment.End else Alignment.Start) {
-            Column(Modifier.background(if (m.meu) Color(0xFF0F3D27) else Cartao, forma).padding(12.dp)) {
+            Column(Modifier.background(if (m.meu) Roxo.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f), forma).border(1.dp, (if (m.meu) Roxo else Verde).copy(alpha = 0.45f), forma).padding(12.dp)) {
                 val alerta = m.texto.startsWith("Conflito") || "Escolha outro pino" in m.texto
                 SelectionContainer { Text(m.texto, color = if (alerta) Ambar else Color(0xFFE8FFF3)) }
                 m.codigo?.let { codigo ->
@@ -211,6 +238,9 @@ class MainActivity : ComponentActivity() {
                         }) { Text(m.titulo) }
                     }
                     Text("Permissões", color = Verde)
+                    TextButton(onClick = {
+                        startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pacote))
+                    }) { Text("Acesso a todos os arquivos") }
                     TextButton(onClick = { pedirPermissoes() }) { Text("Microfone e contatos") }
                     TextButton(onClick = {
                         stopService(Intent(this@MainActivity, PsychoService::class.java))

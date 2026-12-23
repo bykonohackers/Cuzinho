@@ -12,7 +12,7 @@ android {
         ndk { abiFilters += listOf("arm64-v8a") }
         targetSdk = 35
         versionCode = 10 + (System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 0)
-        versionName = "4.0"
+        versionName = "5.0"
     }
     buildFeatures { compose = true }
     compileOptions {

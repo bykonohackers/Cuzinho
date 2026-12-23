@@ -43,10 +43,10 @@ class TelaService : AccessibilityService() {
         (porId("com.whatsapp:id/send") ?: porId("com.whatsapp.w4b:id/send"))
             ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
 
-    fun capturar(fim: (Boolean) -> Unit) {
+    fun capturar(fim: (android.net.Uri?) -> Unit) {
         takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
             override fun onSuccess(s: ScreenshotResult) {
-                val ok = runCatching {
+                val salvo = runCatching {
                     val buffer = s.hardwareBuffer
                     val img = Bitmap.wrapHardwareBuffer(buffer, s.colorSpace)!!.copy(Bitmap.Config.ARGB_8888, false)
                     buffer.close()
@@ -57,10 +57,11 @@ class TelaService : AccessibilityService() {
                     }
                     val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, dados)!!
                     contentResolver.openOutputStream(uri)!!.use { img.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                }.isSuccess
-                fim(ok)
+                    uri
+                }.getOrNull()
+                fim(salvo)
             }
-            override fun onFailure(errorCode: Int) = fim(false)
+            override fun onFailure(errorCode: Int) = fim(null)
         })
     }
 }

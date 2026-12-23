@@ -12,6 +12,8 @@ data class Msg(val meu: Boolean, val texto: String, val codigo: String? = null)
 object Chat {
     val mensagens = mutableStateListOf<Msg>()
     var estado by mutableStateOf("Standby")
+    var volume by mutableStateOf(0f)
+    var pendente by mutableStateOf<String?>(null)
 }
 
 class Config(c: Context) {
