@@ -12,7 +12,7 @@ android {
         ndk { abiFilters += listOf("arm64-v8a") }
         targetSdk = 35
         versionCode = 10 + (System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 0)
-        versionName = "5.0"
+        versionName = "6.0"
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -27,6 +27,7 @@ kotlin {
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.10.00"))
     implementation("androidx.compose.material3:material3")
+    implementation("dev.chrisbanes.haze:haze:1.6.10")
     implementation("androidx.activity:activity-compose:1.11.0")
     testImplementation("junit:junit:4.13.2")
     implementation("com.alphacephei:vosk-android:0.3.47@aar")

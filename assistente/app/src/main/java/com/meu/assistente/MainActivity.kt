@@ -1,72 +1,56 @@
 package com.meu.assistente
 
 import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.foundation.border
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-
-private val Fundo = Color(0xFF0D0D0F)
-private val Cartao = Color(0xFF121214)
-private val Verde = Color(0xFF39FF14)
-private val Roxo = Color(0xFFA855F7)
-private val Ambar = Color(0xFFFFB300)
-private val Vermelho = Color(0xFFFF4D4D)
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import dev.chrisbanes.haze.hazeSource
 
 class MainActivity : ComponentActivity() {
     private var aba by mutableStateOf("inicio")
-    private var abrirAjustes by mutableStateOf(false)
+    private var ajustes by mutableStateOf(false)
 
     private fun lerAba(i: Intent) {
-        when (val pedida = i.getStringExtra("aba")) { "ajustes" -> abrirAjustes = true; "apps" -> aba = pedida }
+        when (val pedida = i.getStringExtra("aba")) { "ajustes" -> ajustes = true; "apps" -> aba = pedida }
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); lerAba(intent) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = 0xFF0D0D0F.toInt()
-        window.navigationBarColor = 0xFF0D0D0F.toInt()
-        setContent {
-            MaterialTheme(colorScheme = darkColorScheme(primary = Verde, onPrimary = Fundo, background = Fundo,
-                surface = Cartao, surfaceContainerHigh = Cartao, error = Vermelho)) {
-                Surface(Modifier.fillMaxSize(), color = Fundo) { Tela() }
-            }
-        }
+        val barra = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        enableEdgeToEdge(barra, barra)
+        setContent { PsychoTema { Surface(Modifier.fillMaxSize(), color = Cor.Fundo) { App() } } }
         if (PsychoService.ativo == null && temMicrofone()) ligar()
         lerAba(intent)
     }
@@ -99,161 +83,139 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Tela() {
-        val cfg = remember { Config(this) }
-        var placa by remember { mutableStateOf(cfg.placa) }
-        var menu by remember { mutableStateOf(false) }
+    private fun App() {
+        val haze = remember { HazeState() }
+        val selecao = remember { SelecaoApps() }
         var texto by remember { mutableStateOf("") }
-        val lista = rememberLazyListState()
-        LaunchedEffect(Chat.mensagens.size) {
-            if (Chat.mensagens.isNotEmpty()) lista.animateScrollToItem(Chat.mensagens.size - 1)
-        }
+        var doca by remember { mutableStateOf(0) }
+        val folga = PaddingValues(16.dp, 8.dp, 16.dp, with(LocalDensity.current) { doca.toDp() } + 12.dp)
 
-        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("PSYCHODUCK AI", color = Verde, fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                    Text(Chat.estado, color = if (Chat.estado == "Standby") Color.Gray else Ambar, fontSize = 13.sp)
+        Box(Modifier.fillMaxSize()) {
+            // Tudo o que está aqui passa por trás da doca e aparece desfocado.
+            Column(Modifier.fillMaxSize().hazeSource(haze).background(Cor.Fundo)
+                .halo(Cor.Violeta, 0f, 0f, 0.55f, 0.28f).halo(Cor.Lima, 1f, 0.75f, 0.5f, 0.10f)
+                .statusBarsPadding()) {
+                Topo()
+                when (aba) {
+                    "painel" -> TelaPainel(folga) { frase -> aba = "inicio"; comServico { it.pedido(frase) } }
+                    "apps" -> TelaApps(folga, selecao)
+                    else -> TelaAssistente(folga) { enviar(it) }
                 }
-                Box {
-                    OutlinedButton(onClick = { menu = true }) { Text(placa.nome) }
-                    DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                        Placa.values().forEach { p ->
-                            DropdownMenuItem(text = { Text(p.nome) }, onClick = { placa = p; cfg.placa = p; menu = false })
+            }
+
+            // Doca de vidro fosco: ações da aba + navegação.
+            val forma = RoundedCornerShape(32.dp)
+            Column(
+                Modifier.align(Alignment.BottomCenter).onSizeChanged { doca = it.height }
+                    .navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp)
+                    .clip(forma)
+                    .hazeEffect(haze, HazeStyle(backgroundColor = Cor.Fundo, tint = HazeTint(Cor.Superficie.copy(0.68f)), blurRadius = 28.dp))
+                    .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(0.22f), Color.White.copy(0.04f))), forma)
+                    .padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (aba == "inicio") {
+                    Chat.pendente?.let {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            BotaoVibrante("SIM", Modifier.weight(1f)) { PsychoService.ativo?.responder(true) }
+                            BotaoVibrante("NÃO", Modifier.weight(1f), Cor.Psicodelico, Color.White) { PsychoService.ativo?.responder(false) }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextField(texto, { texto = it }, Modifier.weight(1f).clip(RoundedCornerShape(24.dp)), maxLines = 3,
+                            placeholder = { Text("Pedido") },
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.White.copy(0.08f), unfocusedContainerColor = Color.White.copy(0.08f),
+                                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
+                        BotaoIcone(R.drawable.ic_mic, "Falar", tinta = if (Chat.estado == "Standby") Cor.Lilas else Cor.Neon) {
+                            comServico { it.atender() }
+                        }
+                        BotaoIcone(R.drawable.ic_enviar, "Enviar", pincel = Cor.Acido, tinta = Cor.Fundo) {
+                            if (texto.isNotBlank()) { enviar(texto.trim()); texto = "" }
                         }
                     }
                 }
-                TextButton(onClick = { abrirAjustes = true }) { Text("⚙", fontSize = 22.sp) }
-            }
-            Abas(aba) { aba = it }
-            if (aba == "painel") Painel(Modifier.weight(1f), { frase -> aba = "inicio"; comServico { it.pedido(frase) } })
-            else if (aba == "apps") Apps(Modifier.weight(1f))
-            else {
-            Indicador(Chat.estado != "Standby")
-
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = lista, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (Chat.mensagens.isEmpty()) item {
-                    Text("Diga \"olá psycho\" ou escreva:\n• piscar led no pino 2\n• limpe o cache do sistema\n• abra o WhatsApp e tire um print\n• apague arquivos temporários maiores que 100 MB\n• ler sensor dht22 no pino 4\n" +
-                        "• acionar relé com botão\n• servidor web wifi no esp32\n• pwm motor no pino 5\n" +
-                        "• resistor para led de 5v\n• erro ao gravar\n• abre o WhatsApp", color = Color.Gray)
-                }
-                items(Chat.mensagens) { Balao(it) }
-            }
-            Chat.pendente?.let {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { PsychoService.ativo?.responder(true) }, Modifier.weight(1f)) { Text("Sim") }
-                    OutlinedButton(onClick = { PsychoService.ativo?.responder(false) }, Modifier.weight(1f)) { Text("Não") }
-                }
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(texto, { texto = it }, Modifier.weight(1f), placeholder = { Text("Pedido") }, maxLines = 3)
-                Spacer(Modifier.width(6.dp))
-                FilledTonalButton(onClick = { comServico { it.atender() } }, contentPadding = PaddingValues(12.dp)) { Text("🎤") }
-                Spacer(Modifier.width(6.dp))
-                Button(onClick = { if (texto.isNotBlank()) { enviar(texto.trim()); texto = "" } },
-                    contentPadding = PaddingValues(14.dp)) { Text("➤") }
-            }
-            }
-        }
-        if (abrirAjustes) Ajustes(cfg) { abrirAjustes = false }
-    }
-
-    /** Onda sonora em roxo e verde; a altura segue o volume do microfone. */
-    @Composable
-    private fun Indicador(ativo: Boolean) {
-        val fase by rememberInfiniteTransition(label = "onda").animateFloat(
-            0f, 6.283f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "fase")
-        val pincel = Brush.horizontalGradient(listOf(Roxo, Verde, Roxo))
-        Canvas(Modifier.fillMaxWidth().height(40.dp).padding(vertical = 4.dp)) {
-            val n = 36
-            val passo = size.width / n
-            val forca = 0.35f + Chat.volume * 0.65f
-            for (i in 0 until n) {
-                val forma = 1f - kotlin.math.abs(i - n / 2) / (n / 2f + 1)
-                val h = if (ativo) 4f + size.height * forma * forca * (0.6f + 0.4f * kotlin.math.sin(fase + i * 0.7f)) else 3f
-                drawRect(pincel, topLeft = Offset(i * passo, (size.height - h) / 2), size = Size(passo * 0.5f, h),
-                    alpha = if (ativo) 1f else 0.3f)
-            }
-        }
-    }
-
-    @Composable
-    private fun Balao(m: Msg) {
-        val forma = RoundedCornerShape(12.dp)
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = if (m.meu) Alignment.End else Alignment.Start) {
-            Column(Modifier.background(if (m.meu) Roxo.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f), forma).border(1.dp, (if (m.meu) Roxo else Verde).copy(alpha = 0.45f), forma).padding(12.dp)) {
-                val alerta = m.texto.startsWith("Conflito") || "Escolha outro pino" in m.texto
-                SelectionContainer { Text(m.texto, color = if (alerta) Ambar else Color(0xFFE8FFF3)) }
-                m.codigo?.let { codigo ->
-                    Spacer(Modifier.height(8.dp))
-                    Box(Modifier.fillMaxWidth().background(Fundo, forma).horizontalScroll(rememberScrollState()).padding(10.dp)) {
-                        SelectionContainer { Text(codigo, color = Verde, fontFamily = FontFamily.Monospace, fontSize = 12.sp) }
+                if (aba == "apps") {
+                    val c = LocalContext.current
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BotaoVibrante("BACKUP", Modifier.weight(1f), Cor.Psicodelico, Color.White, selecao.marcados.isNotEmpty()) { selecao.backup(c) }
+                        BotaoVibrante("DESINSTALAR (${selecao.marcados.size})", Modifier.weight(1.4f), ativo = selecao.marcados.isNotEmpty()) { selecao.desinstalar(c) }
                     }
-                    TextButton(onClick = {
-                        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("codigo", codigo))
-                    }) { Text("Copiar código") }
+                }
+                // A navegação some com o teclado aberto para sobrar espaço.
+                if (!tecladoAberto()) Navegacao()
+            }
+
+            if (ajustes) {
+                BackHandler { ajustes = false }
+                Surface(Modifier.fillMaxSize(), color = Cor.Fundo) { TelaAjustes(acoesAjustes()) { ajustes = false } }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable
+    private fun tecladoAberto() = WindowInsets.isImeVisible
+
+    @Composable
+    private fun Topo() {
+        val cfg = remember { Config(this) }
+        var placa by remember { mutableStateOf(cfg.placa) }
+        var menu by remember { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("PSYCHODUCK AI", style = titulo(26), maxLines = 1)
+                Spacer(Modifier.height(4.dp))
+                Pill(Chat.estado, ponto = if (Chat.estado == "Standby") Cor.Lilas else Cor.Neon)
+            }
+            Box {
+                Pill(placa.nome, fundo = Cor.Neon.copy(0.16f), cor = Cor.Neon, aoTocar = { menu = true })
+                DropdownMenu(menu, onDismissRequest = { menu = false }, shape = RoundedCornerShape(24.dp)) {
+                    Placa.values().forEach { p ->
+                        DropdownMenuItem(text = { Text(p.nome) }, onClick = { placa = p; cfg.placa = p; menu = false })
+                    }
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            BotaoIcone(R.drawable.ic_ajustes, "Configurações") { ajustes = true }
+        }
+    }
+
+    @Composable
+    private fun Navegacao() {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf(Triple("inicio", "Assistente", R.drawable.ic_chat), Triple("painel", "Painel", R.drawable.ic_painel),
+                Triple("apps", "Apps", R.drawable.ic_apps)).forEach { (id, nome, icone) ->
+                val atual = aba == id
+                Row(
+                    Modifier.weight(if (atual) 1.4f else 1f).height(48.dp).clip(CircleShape)
+                        .background(if (atual) Cor.Psicodelico else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent)))
+                        .clickable { aba = id },
+                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(painterResource(icone), null, Modifier.size(20.dp), tint = if (atual) Color.White else Cor.Suave)
+                    Spacer(Modifier.width(6.dp))
+                    Text(nome, color = if (atual) Color.White else Cor.Suave, fontSize = 13.sp, maxLines = 1)
                 }
             }
         }
     }
 
-    @Composable
-    private fun Ajustes(cfg: Config, fechar: () -> Unit) {
-        var voz by remember { mutableStateOf(cfg.voz) }
-        var continua by remember { mutableStateOf(cfg.continua) }
-        var python by remember { mutableStateOf(cfg.python) }
-        var url by remember { mutableStateOf(cfg.urlLocal) }
-        var modelo by remember { mutableStateOf(cfg.modeloLocal) }
-        val urlValida = url.isBlank() || RedeLocal.enderecoDaRede(url.trim())
+    private fun acoesAjustes(): AcoesAjustes {
         val pacote = Uri.parse("package:$packageName")
-
-        @Composable
-        fun chave(rotulo: String, valor: Boolean, mudar: (Boolean) -> Unit) = Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(rotulo, Modifier.weight(1f))
-            Switch(valor, mudar)
-        }
-
-        AlertDialog(
-            onDismissRequest = fechar,
-            title = { Text("Configurações") },
-            confirmButton = {
-                Button(enabled = urlValida, onClick = {
-                    cfg.urlLocal = url; cfg.modeloLocal = modelo; fechar()
-                }) { Text("Salvar") }
+        val desligarServico = { stopService(Intent(this, PsychoService::class.java)); Chat.estado = "Standby" }
+        return AcoesAjustes(
+            modelo = { m -> comServico { s -> Chat.mensagens.add(Msg(false, s.cerebro.escolher(m))) }; ajustes = false; aba = "inicio" },
+            arquivos = { startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pacote)) },
+            microfone = { pedirPermissoes() },
+            bolha = {
+                desligarServico()
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pacote))
+                ajustes = false
             },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    chave("Responder com voz", voz) { voz = it; cfg.voz = it }
-                    chave("Escuta contínua (olá psycho)", continua) { continua = it; cfg.continua = it; PsychoService.ativo?.atualizarEscuta() }
-                    chave(if (python) "Linguagem: MicroPython" else "Linguagem: C++", python) { python = it; cfg.python = it }
-                    OutlinedTextField(url, { url = it }, label = { Text("Ollama na rede (opcional)") },
-                        placeholder = { Text("http://192.168.0.10:11434") }, isError = !urlValida, singleLine = true)
-                    if (!urlValida) Text("Só endereços da sua rede local.", color = Vermelho)
-                    if (url.isNotBlank()) OutlinedTextField(modelo, { modelo = it }, label = { Text("Modelo no Ollama") }, singleLine = true)
-                    Text("Modelo de IA no celular (opcional)", color = Verde, modifier = Modifier.padding(top = 12.dp))
-                    Modelo.values().forEach { m ->
-                        TextButton(onClick = {
-                            comServico { s -> Chat.mensagens.add(Msg(false, s.cerebro.escolher(m))) }; fechar()
-                        }) { Text(m.titulo) }
-                    }
-                    Text("Permissões", color = Verde)
-                    TextButton(onClick = {
-                        startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pacote))
-                    }) { Text("Acesso a todos os arquivos") }
-                    TextButton(onClick = { pedirPermissoes() }) { Text("Microfone e contatos") }
-                    TextButton(onClick = {
-                        stopService(Intent(this@MainActivity, PsychoService::class.java))
-                        startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pacote))
-                        fechar()
-                    }) { Text("Bolha sobre outros apps") }
-                    TextButton(onClick = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) { Text("Acessibilidade") }
-                    TextButton(onClick = { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pacote)) }) { Text("Detalhes do app") }
-                    TextButton(onClick = { stopService(Intent(this@MainActivity, PsychoService::class.java)); Chat.estado = "Standby"; fechar() }) {
-                        Text("Desligar o Psycho", color = Vermelho)
-                    }
-                }
-            },
+            acessibilidade = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+            detalhes = { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pacote)) },
+            desligar = { desligarServico(); ajustes = false },
         )
     }
 }
