@@ -1,0 +1,37 @@
+name: Gerar jogo Psycho Duck
+on:
+  push:
+    branches: [psychoduck-jogo]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+      - name: Testar gestos e combate
+        run: node --test psychoduck/testes/*.test.js
+      - name: Manter a mesma assinatura entre versoes
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: psychoduck-jogo-keystore
+      - run: gradle -p psychoduck/android assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: psychoduck-jogo-apk
+          path: psychoduck/android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Publicar o APK para download direto
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp psychoduck/android/app/build/outputs/apk/debug/app-debug.apk psychoduck.apk
+          gh release create "psychoduck-jogo-1.0-$GITHUB_RUN_NUMBER" psychoduck.apk --target "$GITHUB_SHA" --prerelease --title "Psycho Duck - jogo (build $GITHUB_RUN_NUMBER)" --notes "Versao de teste"
